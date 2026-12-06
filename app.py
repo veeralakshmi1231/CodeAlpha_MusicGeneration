@@ -1,8 +1,11 @@
 import streamlit as st
-import os
 import torch
 import torch.nn as nn
 import pretty_midi
+import numpy as np
+import io
+import wave
+import random
 
 st.set_page_config(
     page_title="AI Music Generator",
@@ -14,91 +17,209 @@ st.title("🎵 AI Music Generator")
 st.subheader("Create Music Using Artificial Intelligence")
 
 st.write(
-    "Generate original musical sequences using "
-    "a Deep Learning LSTM model."
+    "Generate original musical sequences "
+    "using a Deep Learning LSTM model."
 )
 
+# LSTM Model
 class MusicLSTM(nn.Module):
+
     def __init__(self):
         super().__init__()
+
         self.embedding = nn.Embedding(128, 64)
         self.lstm = nn.LSTM(64, 128, batch_first=True)
         self.fc = nn.Linear(128, 128)
 
     def forward(self, x):
+
         x = self.embedding(x)
         output, _ = self.lstm(x)
+
         return self.fc(output[:, -1, :])
 
 
-if st.button("🎹 Generate Music"):
+@st.cache_resource
+def load_model():
 
-    if not os.path.exists("model.pth"):
-        st.error("Trained model not found!")
-    else:
-        device = torch.device("cpu")
+    device = torch.device("cpu")
 
-        model = MusicLSTM().to(device)
+    model = MusicLSTM()
 
-        model.load_state_dict(
-            torch.load(
-                "model.pth",
-                map_location=device,
-                weights_only=True
+    model.load_state_dict(
+        torch.load(
+            "model.pth",
+            map_location=device,
+            weights_only=True
+        )
+    )
+
+    model.eval()
+
+    return model
+
+
+def generate_music():
+
+    model = load_model()
+
+    seed = [
+        random.randint(48, 84)
+        for _ in range(50)
+    ]
+
+    generated = seed.copy()
+
+    with torch.no_grad():
+
+        for _ in range(200):
+
+            inputs = torch.tensor(
+                [generated[-50:]],
+                dtype=torch.long
+            )
+
+            prediction = model(inputs)
+
+            probabilities = torch.softmax(
+                prediction[0],
+                dim=0
+            )
+
+            next_note = torch.multinomial(
+                probabilities,
+                1
+            ).item()
+
+            generated.append(next_note)
+
+    return generated
+
+
+def create_midi(notes):
+
+    midi = pretty_midi.PrettyMIDI()
+
+    instrument = pretty_midi.Instrument(program=0)
+
+    current_time = 0.0
+
+    for pitch in notes:
+
+        duration = 0.4
+
+        note = pretty_midi.Note(
+            velocity=90,
+            pitch=int(pitch),
+            start=current_time,
+            end=current_time + duration
+        )
+
+        instrument.notes.append(note)
+
+        current_time += duration
+
+    midi.instruments.append(instrument)
+
+    midi_buffer = io.BytesIO()
+    midi.write(midi_buffer)
+
+    return midi_buffer.getvalue()
+
+
+def create_wav(notes):
+
+    midi = pretty_midi.PrettyMIDI()
+
+    instrument = pretty_midi.Instrument(program=0)
+
+    current_time = 0.0
+
+    for pitch in notes:
+
+        instrument.notes.append(
+            pretty_midi.Note(
+                velocity=90,
+                pitch=int(pitch),
+                start=current_time,
+                end=current_time + 0.4
             )
         )
 
-        model.eval()
+        current_time += 0.4
 
-        seed = [60] * 50
-        generated = seed.copy()
+    midi.instruments.append(instrument)
 
-        with torch.no_grad():
-            for _ in range(200):
-                x = torch.tensor(
-                    [generated[-50:]],
-                    dtype=torch.long
-                )
+    audio = midi.synthesize(fs=22050)
 
-                prediction = model(x)
-                probabilities = torch.softmax(
-                    prediction[0], dim=0
-                )
+    audio = audio / (np.max(np.abs(audio)) + 1e-8)
 
-                note = torch.multinomial(
-                    probabilities, 1
-                ).item()
+    audio = (audio * 32767).astype(np.int16)
 
-                generated.append(note)
+    buffer = io.BytesIO()
 
-        midi = pretty_midi.PrettyMIDI()
-        instrument = pretty_midi.Instrument(program=0)
+    with wave.open(buffer, "wb") as wav_file:
 
-        current_time = 0
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(22050)
 
-        for pitch in generated:
-            instrument.notes.append(
-                pretty_midi.Note(
-                    velocity=90,
-                    pitch=int(pitch),
-                    start=current_time,
-                    end=current_time + 0.4
-                )
-            )
-            current_time += 0.4
+        wav_file.writeframes(audio.tobytes())
 
-        midi.instruments.append(instrument)
+    return buffer.getvalue()
 
-        os.makedirs("generated_music", exist_ok=True)
 
-        output = "generated_music/AI_Music.mid"
-        midi.write(output)
+# Music Generation Interface
 
-        st.success("Music generated successfully!")
+if st.button("🎹 Generate Music"):
 
-        with open(output, "rb") as file:
-            st.download_button(
-                "⬇️ Download Generated MIDI",
-                file,
-                file_name="AI_Music.mid"
-            )
+    with st.spinner("AI is composing your music..."):
+
+        try:
+
+            notes = generate_music()
+
+            midi_data = create_midi(notes)
+            wav_data = create_wav(notes)
+
+            st.session_state["midi"] = midi_data
+            st.session_state["wav"] = wav_data
+
+            st.success("Your AI music is ready!")
+
+        except Exception as error:
+
+            st.error(f"Music generation failed: {error}")
+
+
+# Playback and Download
+
+if "wav" in st.session_state:
+
+    st.subheader("🎧 Your Generated Music")
+
+    st.audio(
+        st.session_state["wav"],
+        format="audio/wav"
+    )
+
+    st.download_button(
+        "⬇️ Download MIDI",
+        data=st.session_state["midi"],
+        file_name="AI_Composed_Music.mid",
+        mime="audio/midi"
+    )
+
+    st.download_button(
+        "⬇️ Download WAV",
+        data=st.session_state["wav"],
+        file_name="AI_Composed_Music.wav",
+        mime="audio/wav"
+    )
+
+st.divider()
+
+st.caption(
+    "Developed by Veeralakshmi Prabhakaran | "
+    "CodeAlpha Internship - Task 3"
+)
