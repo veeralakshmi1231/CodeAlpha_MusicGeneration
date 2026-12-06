@@ -79,17 +79,32 @@ def generate_music():
                 dtype=torch.long
             )
 
-            prediction = model(inputs)
+            prediction = model(inputs)[0]
 
-            probabilities = torch.softmax(
-                prediction[0],
-                dim=0
+            # Temperature sampling
+            temperature = 1.3
+            prediction = prediction / temperature
+
+            # Avoid recently repeated notes
+            for note in set(generated[-5:]):
+                prediction[note] -= 1.5
+
+            # Top-K sampling
+            top_k = 12
+
+            values, indices = torch.topk(
+                prediction, top_k
             )
 
-            next_note = torch.multinomial(
-                probabilities,
-                1
-            ).item()
+            probabilities = torch.softmax(
+                values, dim=0
+            )
+
+            selected = torch.multinomial(
+                probabilities, 1
+            )
+
+            next_note = indices[selected].item()
 
             generated.append(next_note)
 
