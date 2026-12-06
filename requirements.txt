@@ -1,7 +1,4 @@
-numpy
-pretty_midi
-music21
-pygame
-torch
-scipy
 streamlit
+torch
+pretty_midi
+numpy
