@@ -107,6 +107,13 @@ The generated music is saved in:
 - AI_Composed_Music.mid
 - AI_Composed_Music.wav
 
+## 🚀 Live Demo
+
+Try the deployed AI Music Generation application here:
+
+🔗 **[Click Here to Open AI Music Generator](https://codealphamusicgeneration-dfgtangmlfquuqthpucqmm.streamlit.app/)**
+
+Experience AI-powered music generation directly through the web application!
 ## 👩‍💻 Developer
 
 Veeralakshmi Prabhakaran
